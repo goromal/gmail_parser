@@ -124,12 +124,21 @@ def clean(ctx: click.Context, num_messages):
     "--num-messages",
     "num_messages",
     type=int,
-    default=1000,
-    show_default=True,
-    help="Number of latest messages to load and process.",
+    default=None,
+    help="Number of latest messages to load and process (default 1000). "
+    "With --query, caps the number of matches instead (default: no cap).",
 )
-def process(ctx: click.Context, config, archive_root, num_messages):
-    """Apply label->action rules from CONFIG to the latest N messages.
+@click.option(
+    "--query",
+    "query",
+    type=str,
+    default=None,
+    help="Gmail search query (e.g. 'label:Grandparents -in:trash'); only "
+    "matching messages are downloaded and processed.",
+)
+def process(ctx: click.Context, config, archive_root, num_messages, query):
+    """Apply label->action rules from CONFIG to the latest N messages, or to
+    the messages matching --query.
 
     Emits one JSON progress event per line to stdout (consumed by the Mail UI),
     then a final {"summary": ...} line."""
@@ -141,10 +150,30 @@ def process(ctx: click.Context, config, archive_root, num_messages):
         rules = parse_rules(f.read())
     reporter = ProgressReporter(sys.stdout)
     summary = ctx.obj["gmail"].process(
-        rules, archive_root, num_messages=num_messages, reporter=reporter
+        rules,
+        archive_root,
+        num_messages=num_messages,
+        query=query,
+        reporter=reporter,
     )
     sys.stdout.write(json.dumps({"summary": summary}) + "\n")
     sys.stdout.flush()
+
+
+@cli.command()
+@click.pass_context
+@click.option(
+    "--query",
+    "query",
+    type=str,
+    required=True,
+    help="Gmail search query (e.g. 'label:Grandparents -in:trash').",
+)
+def count(ctx: click.Context, query):
+    """Print {"count": N}: how many messages match QUERY (ids only, no bodies)."""
+    import json
+
+    print(json.dumps({"count": ctx.obj["gmail"].countMessages(query)}))
 
 
 @cli.command(name="archive-index")
