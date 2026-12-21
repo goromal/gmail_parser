@@ -167,15 +167,32 @@ class GMailCorpus(object):
 
         reporter = reporter or ProgressReporter(None)
         self._log("Loading %d most recent messages." % limit)
-        self.messages.clear()
         all_mail = self._get_all_mail(limit, label_ids=None)
-        total = len(all_mail)
+        return self._load_full([m["id"] for m in all_mail], reporter)
+
+    @_check_valid_interface
+    def loadQuery(self, query, limit=None, reporter=None):
+        """Load the messages matching a Gmail search ``query`` (e.g.
+        ``label:Grandparents -in:trash``), each as its own message. Only ids are
+        listed via :meth:`searchMessageIds` before the full fetch, so a narrow
+        query never downloads the rest of the mailbox. ``limit=None`` loads
+        every match."""
+        from gmail_parser.progress import ProgressReporter
+
+        reporter = reporter or ProgressReporter(None)
+        self._log("Loading messages matching %r." % query)
+        ids = self.searchMessageIds(query, limit=limit)
+        return self._load_full(ids, reporter)
+
+    @_check_valid_interface
+    def _load_full(self, ids, reporter):
+        from gmail_parser.progress import STAGE_DOWNLOAD
+
+        self.messages.clear()
+        total = len(ids)
         for i in progressbar.progressbar(range(total)):
-            json_message = all_mail[i]
             full_json_message = callAPI(
-                self.service.users()
-                .messages()
-                .get(userId=self.userID, id=json_message["id"])
+                self.service.users().messages().get(userId=self.userID, id=ids[i])
             )
             if full_json_message:
                 self.messages.append(GMailMessage([full_json_message], self))
@@ -505,12 +522,29 @@ class GMailCorpus(object):
         return {"deleted": filter_id}
 
     @_check_valid_interface
-    def process(self, rules, archive_root, num_messages=1000, reporter=None, cancel=None):
-        """Download the latest ``num_messages`` messages mailbox-wide, then
-        apply the label -> action rules to them. Returns the summary dict."""
+    def process(
+        self,
+        rules,
+        archive_root,
+        num_messages=None,
+        query=None,
+        reporter=None,
+        cancel=None,
+    ):
+        """Download messages, then apply the label -> action rules to them.
+        Returns the summary dict.
+
+        Without ``query`` this loads the latest ``num_messages`` (default 1000)
+        messages mailbox-wide. With ``query`` it loads only the messages that
+        match that Gmail search, capped at ``num_messages`` when given."""
         from gmail_parser.processor import process_messages
 
-        self.loadRecent(num_messages, reporter=reporter)
+        if query:
+            self.loadQuery(query, limit=num_messages, reporter=reporter)
+        else:
+            self.loadRecent(
+                1000 if num_messages is None else num_messages, reporter=reporter
+            )
         label_map = self.getLabelMap()
         return process_messages(
             self.messages,
